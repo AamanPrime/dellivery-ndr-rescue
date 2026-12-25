@@ -12,6 +12,7 @@ import {
 } from "../shared/types.ts";
 import { confirm, formatted, opener, say, success, type Phrase } from "./copy.ts";
 import {
+  accepts,
   abusive,
   addressHint,
   affirmative,
@@ -50,7 +51,7 @@ export type Context = {
   save?: (c: Thread) => void;
   policy?: Policy;
   now: number;
-  reminderMs?: number;
+  clock?: () => number;
   handoffMs?: number;
 };
 export function record(c: Thread, at: number, title: string, detail?: string) {
@@ -220,11 +221,12 @@ export async function flush(c: Thread, ctx: Context) {
   c.due = undefined;
   c.change = change;
   c.outcome = change.kind;
-  c.finished = now;
+  const confirmedAt = ctx.clock?.() ?? now;
+  c.finished = confirmedAt;
   c.status = change.kind === "opt_out" ? "closed" : "resolved";
   const info = change.kind === "reattempt" ? `${change.date} · ${change.slot}` : undefined;
-  record(c, now, `${c.source === "demo" ? "Simulated TMS" : "TMS"}: ${outcomes[change.kind]}`, info);
-  if (!c.stopped) message(c, now, success(c.language, change));
+  record(c, confirmedAt, `${c.source === "demo" ? "Simulated TMS" : "TMS"}: ${outcomes[change.kind]}`, info);
+  if (!c.stopped) message(c, confirmedAt, success(c.language, change));
   ctx.save?.(c);
 }
 async function commit(c: Thread, change: Change, ctx: Context) {
@@ -289,12 +291,12 @@ export async function customer(c: Thread, input: string, ctx: Context) {
   )
     return handoff(c, now, "Customer requested assistance");
   if (
-    /(?:already|double|twice).{0,16}(?:paid|payment|charged)|paid already|money deducted|debited|paise kat|kar diya|पेमेंट हो गय|भुगतान कर दिया|செலுத்திவிட்டேன்/iu.test(
+    /(?:already|double|twice).{0,16}(?:paid|payment|charged)|paid already|money deducted|debited|paise kat|(?:pay|payment) kar diya|पेमेंट हो गय|भुगतान कर दिया|செலுத்திவிட்டேன்/iu.test(
       text,
     )
   )
     return handoff(c, now, "Payment needs verification");
-  if (c.proposal && affirmative(text)) {
+  if (c.proposal && accepts(text, c.proposal)) {
     const change = c.proposal;
     if (change.kind === "opt_out" || !policy.actions.includes(change.kind))
       return handoff(c, now, "Brand policy changed");
@@ -326,7 +328,7 @@ export async function customer(c: Thread, input: string, ctx: Context) {
       text,
     );
   const cash =
-    /(?:no|not|don'?t want|do not want) (?:prepaid|online|upi)|(?:prefer|pay|only) (?:in )?cash|cash (?:only|on delivery)|online nahi|ऑनलाइन नहीं/i.test(
+    /(?:no|not|don'?t want|do not want) (?:to pay |to switch to )?(?:prepaid|online|upi)|(?:prefer|pay|only) (?:in )?cash|cash only|online nahi|ऑनलाइन नहीं/i.test(
       text,
     );
   if (!keep && !cash && (refuses(text) || intent === "return" || (no && c.reason === "CUSTOMER_REFUSED")))

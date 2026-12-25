@@ -163,3 +163,16 @@ test("local character model routes alternate phrasing", () => {
   assert.equal(classify("I would rather pay digitally"), "prepaid");
   assert.equal(classify("this order is not mine"), "return");
 });
+test("consent must match the latest proposed action, including action-specific confirmations", async () => {
+  const { say, c, writes } = scenario("COD_NOT_READY");
+  await say("UPI payment please");
+  await say("yes, cancel it");
+  assert.equal(c.proposal?.kind, "rto");
+  assert.equal(writes.length, 0);
+  await say("yes, return it");
+  assert.deepEqual(writes, [{ kind: "rto" }]);
+  const payment = scenario("COD_NOT_READY");
+  await payment.say("online payment");
+  await payment.say("yes please send me the link");
+  assert.deepEqual(payment.writes, [{ kind: "prepaid" }]);
+});

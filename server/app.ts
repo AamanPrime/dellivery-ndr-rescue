@@ -67,6 +67,7 @@ export async function createApp(
   const client = (key: string) => new Tms(key, options.http);
   const context = (c: Thread) => ({
     now: now(),
+    clock: now,
     save,
     policy: policy(c.space, c.brand),
     gateway: c.tenant ? client(c.tenant) : demoTms,
@@ -111,6 +112,7 @@ export async function createApp(
   }
   async function deliver(c: Thread, body: z.infer<typeof textSchema>) {
     checkContact(c);
+    if (c.stopped) return [];
     const offset = c.messages.length;
     if (body.nonce) {
       const prior = c.seen?.[body.nonce];

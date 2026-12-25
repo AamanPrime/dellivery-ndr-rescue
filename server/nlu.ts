@@ -1,4 +1,4 @@
-import { day, istDate, type Language, type Slot } from "../shared/types.ts";
+import { day, istDate, type Change, type Language, type Slot } from "../shared/types.ts";
 
 // Local, small-data intent classifier. Training utterances are independent of the
 // pilot file. Character TF-IDF supports spelling variation and mixed scripts.
@@ -142,6 +142,13 @@ export function normalize(text: string) {
     .trim();
 }
 export function language(text: string, fallback: Language): Language {
+  const request = text.match(
+    /^(?:please )?(?:(?:reply|talk|speak|chat) (?:to me )?(?:in )?)?(english|hindi|hinglish|tamil)(?: please| mein| me)?[.!]?$/i,
+  );
+  if (request)
+    return ({ english: "en", hindi: "hi", tamil: "ta", hinglish: "hinglish" } as Record<string, Language>)[
+      request[1].toLowerCase()
+    ];
   if (/[\u0900-\u097F]/.test(text)) return "hi";
   if (/[\u0b80-\u0bff]/.test(text)) return "ta";
   if (
@@ -175,7 +182,37 @@ export const affirmative = (t: string) =>
   /^(?:(?:yes+|y|yep|yeah|yup|correct|(?:i )?confirm(?:ed)?|okay|ok+|sure|right|proceed|please|go ahead|(?:that'?s|that is|this is|it is) (?:right|correct|fine)|do it|sounds good|perfect|fine|works(?: for me)?|book it|please do|done|absolutely|thanks|h+a+n*|hanji|ji|sahi(?: hai)?|thee?k(?: hai)?|thik(?: hai)?|kar do|kardo|bilkul|हाँ|हां|हा|जी|सही(?: है)?|ठीक(?: है)?|कर दीजिए|कर दो|बिल्कुल|ஆம்|ஆமாம்|சரி|ஓகே|சரிதான்|உறுதி|செய்யுங்கள்|👍)[\s,.!।]*){1,5}$/iu.test(
     t,
   ) &&
-  !/^(thanks|please)[.!, ]*$/i.test(t);
+  !/^(?:(?:thanks|please)[.!, ]*)+$/i.test(t);
+// Action-specific consent cannot authorize a different pending change.
+export function accepts(text: string, change: Change) {
+  if (affirmative(text)) return true;
+  const rest = text
+    .toLowerCase()
+    .replace(/^(?:yes|yeah|ok(?:ay)?|haan|हाँ|जी|ஆம்|சரி)[\s,.!।]+/u, "")
+    .replace(/^please /, "")
+    .replace(/[,.!। ]+$/u, "");
+  if (rest === text.toLowerCase().replace(/[,.!। ]+$/u, "")) return false;
+  switch (change.kind) {
+    case "prepaid":
+      return /^(?:send (?:it|(?:me )?(?:the |a )?(?:upi |payment )?link)|(?:link )?bhej do|लिंक भेज दीजिए|அனுப்புங்கள்)$/u.test(
+        rest,
+      );
+    case "rto":
+      return /^(?:(?:cancel|return)(?: (?:it|this|the order))?|cancel (?:karo|kar do)|wapas bhej do|वापस भेज दीजिए|ரத்து செய்யுங்கள்)$/u.test(
+        rest,
+      );
+    case "address_update":
+      return /^(?:update (?:it|(?:my |the )?address)|address (?:is )?correct|address sahi hai|पता सही है)$/u.test(
+        rest,
+      );
+    case "reattempt":
+      return /^(?:schedule it|reschedule(?: it)?|book (?:this|the) slot|(?:you can )?come|aa jao|आ जाइए|வாருங்கள்)$/u.test(
+        rest,
+      );
+    default:
+      return false;
+  }
+}
 export const negative = (t: string) =>
   /^(no(?:pe)?|no thanks|wrong|incorrect|change it|nahi|nhi|galat|नहीं|गलत|இல்லை|வேண்டாம்)[\s,.!।]*$/iu.test(t);
 export const refuses = (t: string) =>
