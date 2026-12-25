@@ -1,0 +1,40 @@
+{
+  "name": "dellivery-ndr-rescue",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "dev": "npm run build && npm start",
+    "start": "node --env-file-if-exists=.env --import tsx server/index.ts",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "eval": "node --import tsx scripts/eval.ts",
+    "sandbox": "node --env-file-if-exists=.env --import tsx scripts/sandbox.ts",
+    "browser": "node --import tsx scripts/browser.ts",
+    "format": "prettier --write server src shared scripts tests"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.8",
+    "compression": "^1.8.2",
+    "express": "^5.1.0",
+    "lucide-react": "^0.563.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "tsx": "^4.21.0",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.19.0",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "playwright-core": "^1.57.0",
+    "prettier": "^3.7.4",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1"
+  }
+}

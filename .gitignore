@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.data/
+*.sqlite*
+*.log
+*.tsbuildinfo
+.wrangler/
+.vercel/
+.DS_Store
+coverage/
+playwright-report/
+test-results/
+# The supplied client files contain customer data. Keep them local.
+*.jsonl
+*.zip
+client_brief.md
+kickoff_transcript.md
+pilot/

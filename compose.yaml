@@ -1,0 +1,20 @@
+services:
+  rescue:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    environment:
+      ENABLE_EVAL: ${ENABLE_EVAL:-false}
+      ALLOW_SANDBOX: ${ALLOW_SANDBOX:-true}
+      TMS_API_KEY: ${TMS_API_KEY:-}
+      OPS_TOKEN: ${OPS_TOKEN:-}
+      DATA_KEY: ${DATA_KEY:-}
+      REMINDER_MINUTES: ${REMINDER_MINUTES:-30}
+      HANDOFF_MINUTES: ${HANDOFF_MINUTES:-90}
+      COST_PER_MESSAGE_INR: ${COST_PER_MESSAGE_INR:-0.35}
+    volumes:
+      - rescue-data:/data
+volumes:
+  rescue-data:
