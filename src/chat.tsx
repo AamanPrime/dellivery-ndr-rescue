@@ -68,7 +68,7 @@ function Messages({ messages, customer = false }: { messages: Message[]; custome
               <div>{m.text}</div>
               <small>
                 {clock(m.at)}
-                {mine && <CheckCheck size={15} />}
+                {m.delivery ? ` · ${m.delivery}` : mine && <CheckCheck size={15} />}
               </small>
             </div>
           </div>
@@ -280,7 +280,15 @@ function Shipment({ c }: { c: Detail }) {
           ₹{fmt(n.cod_amount)} · {c.change?.kind === "prepaid" ? "Prepaid pending" : n.payment_mode}
         </dd>
         <dt>Source</dt>
-        <dd>{c.source === "demo" ? "Local simulation" : c.source === "feed" ? "TMS feed" : "TMS sandbox"}</dd>
+        <dd>
+          {c.source === "demo"
+            ? "Local simulation"
+            : c.source === "feed"
+              ? "TMS feed"
+              : c.source === "whatsapp"
+                ? "WhatsApp · TMS sandbox"
+                : "TMS sandbox"}
+        </dd>
       </dl>
       <h3>{c.pending ? "Pending TMS acknowledgement" : c.proposal ? "Awaiting confirmation" : "Outcome"}</h3>
       <p>{x ? outcomes[x.kind] : c.outcome ? outcomes[c.outcome] : "No change yet"}</p>
@@ -359,6 +367,8 @@ export function ThreadPanel({
       </div>
     );
   const locked = c.pending || c.stopped || c.status === "closed" || c.status === "resolved";
+  const whatsapp = c.source === "whatsapp";
+  const paused = whatsapp && (c.replyUntil ?? 0) <= Date.now();
   return (
     <section className="thread">
       <div className="threadHead">
@@ -384,10 +394,19 @@ export function ThreadPanel({
           {languages[c.language]}
         </div>
         <div className="threadActions">
-          <button className="btn small" onClick={() => show(true)}>
-            <Smartphone />
-            Customer view
-          </button>
+          {whatsapp ? (
+            <span
+              className="notice"
+              title={c.replyUntil ? `Reply window ends ${full(c.replyUntil)}` : undefined}
+            >
+              <MessageCircle size={16} /> WhatsApp
+            </span>
+          ) : (
+            <button className="btn small" onClick={() => show(true)}>
+              <Smartphone />
+              Customer view
+            </button>
+          )}
           {!locked &&
             (c.status === "human" ? (
               <>
@@ -430,16 +449,20 @@ export function ThreadPanel({
       {tab === "Chat" ? (
         <>
           <Messages messages={c.messages} />
-          {c.status === "human" && !locked ? (
+          {c.status === "human" && !locked && !paused ? (
             <Composer onSend={(s) => op("send", s)} placeholder="Reply as an operator…" />
           ) : (
             <div className="threadFoot">
               <ShieldCheck size={17} />
-              {c.pending
-                ? "Waiting for the TMS"
-                : c.outcome
-                  ? outcomes[c.outcome]
-                  : "AI is handling this conversation"}
+              {paused && !locked
+                ? c.replyUntil
+                  ? "Waiting for a new WhatsApp reply"
+                  : "Send START to the Meta test number"
+                : c.pending
+                  ? "Waiting for the TMS"
+                  : c.outcome
+                    ? outcomes[c.outcome]
+                    : "AI is handling this conversation"}
               <button onClick={() => choose("Timeline")}>
                 Timeline
                 <ChevronRight size={14} />
@@ -452,7 +475,7 @@ export function ThreadPanel({
       ) : (
         <Shipment c={c} />
       )}
-      {view && (
+      {view && !whatsapp && (
         <TestChat
           c={c}
           close={() => {

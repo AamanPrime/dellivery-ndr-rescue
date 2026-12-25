@@ -37,3 +37,6 @@ services:
         sync: false
       - key: AGENTROUTER_LLM_MODEL
         value: deepseek-v4-flash
+      # Add the optional WhatsApp secrets and recipient list together in Environment.
+      - key: WHATSAPP_GRAPH_VERSION
+        value: v25.0

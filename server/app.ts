@@ -15,6 +15,7 @@ import { seed, synthetic } from "./demo.ts";
 import { modelRouter } from "./model-router.ts";
 import { Locks, Store } from "./store.ts";
 import { demoTms, digest, Failure, Tms } from "./tms.ts";
+import { whatsapp } from "./whatsapp.ts";
 
 const textSchema = z.object({ text: z.string().trim().min(1).max(1200), nonce: z.uuid().optional() });
 const langSchema = z.enum(Object.keys(languages) as (keyof typeof languages)[]);
@@ -54,7 +55,13 @@ const messages = (c: Thread, from = 0) =>
     .map(({ text }) => ({ text }));
 export async function createApp(
   env: NodeJS.ProcessEnv = process.env,
-  options: { http?: typeof fetch; modelHttp?: typeof fetch; empty?: boolean; time?: () => number } = {},
+  options: {
+    http?: typeof fetch;
+    modelHttp?: typeof fetch;
+    whatsappHttp?: typeof fetch;
+    empty?: boolean;
+    time?: () => number;
+  } = {},
 ) {
   const config = configSchema.parse(env);
   const now = options.time ?? Date.now;
@@ -137,7 +144,17 @@ export async function createApp(
     return messages(c, offset);
   }
   const token = (c: Thread) => `${c.space}.${c.id}.${store.sign(`${c.space}.${c.id}`)}`;
-  const view = (c: Thread) => ({ ...detail(c), link: token(c) });
+  const view = (c: Thread) => ({ ...detail(c), link: c.source === "whatsapp" ? undefined : token(c) });
+  const wa = whatsapp(env, {
+    store,
+    locks,
+    space: feed ?? "",
+    now,
+    http: options.whatsappHttp,
+    deliver,
+    policy: (c) => policy(c.space, c.brand),
+    reminderMs: config.REMINDER_MINUTES * 60000,
+  });
   const app = express();
   app.disable("x-powered-by");
   app.use(compression());
@@ -152,6 +169,7 @@ export async function createApp(
     if (req.method === "POST" && !req.is("application/json")) return next(new Failure(415, "JSON_REQUIRED"));
     next();
   });
+  wa?.webhook(app);
   app.use(express.json({ limit: "12kb" }));
   app.get("/api/health", (_, res) => res.json({ ok: true }));
   if (/^(1|true)$/i.test(config.ENABLE_EVAL ?? "")) {
@@ -185,7 +203,13 @@ export async function createApp(
   }
   function chatAuth(req: Request) {
     const [space, id, signature] = String(req.get("X-Chat-Token") ?? "").split(".");
-    if (!space || !id || space.startsWith("eval-") || signature !== store.sign(`${space}.${id}`))
+    if (
+      !space ||
+      !id ||
+      space.startsWith("eval-") ||
+      signature !== store.sign(`${space}.${id}`) ||
+      store.read(space, id)?.source === "whatsapp"
+    )
       throw new Failure(403, "INVALID_LINK");
     return { space, id };
   }
@@ -253,6 +277,7 @@ export async function createApp(
       sandbox: sandbox && s !== feed,
       cost: config.COST_PER_MESSAGE_INR,
       poll: s === feed ? poll : undefined,
+      whatsapp: s === feed && sandbox ? wa?.settings : undefined,
     } satisfies Dashboard);
   });
   app.post("/api/ops/rules", (req, res) => {
@@ -275,11 +300,36 @@ export async function createApp(
       await locks.run(id, async () => {
         const c = load(res.locals.space, id);
         checkContact(c);
+        if (c.source === "whatsapp" && op === "send" && !wa?.ready(c)) throw new Failure(409, "WA_WINDOW");
         operator(c, op, text, now());
         save(c);
         return view(c);
       }),
     );
+  });
+  app.post("/api/ops/whatsapp", async (req, res) => {
+    if (!feed || !feedKey || res.locals.space !== feed || !wa || !sandbox)
+      throw new Failure(403, "WA_DISABLED");
+    const { tester, reason, lang, invite } = z
+      .object({
+        tester: z.string().length(43),
+        reason: reasonSchema,
+        lang: langSchema,
+        invite: z.boolean().default(false),
+      })
+      .strict()
+      .parse(req.body);
+    // Serialize registration with polling so the synthetic NDR cannot become a web thread.
+    const c = await locks.run("feed-import", () =>
+      wa.create(tester, invite, async () => {
+        const n = await client(feedKey).create(reason, lang, "WhatsApp Tester");
+        if (store.find(feed, n.ndr_id)) throw new Failure(409, "THREAD_LOCKED");
+        const thread = start(n, feed, "whatsapp", now(), policy(feed, n.brand));
+        thread.tenant = feedKey;
+        return thread;
+      }),
+    );
+    res.json(view(c));
   });
   app.post("/api/ops/new", async (req, res) => {
     const { reason, lang, brand, live } = inputSchema.parse(req.body);
@@ -313,14 +363,24 @@ export async function createApp(
     if (processing) return;
     processing = true;
     try {
+      await wa?.receive();
       for (const { space, id } of store.due(now())) {
         await locks.run(id, async () => {
           const c = load(space, id);
           checkContact(c);
+          if (c.source === "whatsapp" && !c.job && !c.reminder && !wa?.ready(c)) {
+            c.due = undefined;
+            c.status = "waiting";
+            c.outcome = "handoff";
+            record(c, now(), "WhatsApp reminder blocked", "Channel unavailable or reply window expired");
+            save(c);
+            return;
+          }
           await tick(c, context(c));
           save(c);
         });
       }
+      await wa?.sendQueued();
     } finally {
       processing = false;
     }
@@ -333,9 +393,11 @@ export async function createApp(
     const page = store.get<number>("page:" + feed) ?? 1;
     try {
       const result = await client(feedKey).page(page);
-      for (const n of result.data) {
-        if (!store.find(feed, n.ndr_id)) open(feed, n, "feed", feedKey);
-      }
+      await locks.run("feed-import", async () => {
+        for (const n of result.data) {
+          if (!store.find(feed, n.ndr_id)) open(feed, n, "feed", feedKey);
+        }
+      });
       store.set("page:" + feed, result.next_page ?? 1);
       poll = { ok: true, at: now(), page };
       nextPoll = now() + (result.next_page ? 4000 : 60_000);

@@ -18,6 +18,11 @@ import {
 import { reasons, statuses, type Reason, type Status, type Summary } from "../shared/types.ts";
 
 const errors: Record<string, string> = {
+  WA_BUSY:
+    "This tester already has a conversation. Find it with the WhatsApp source filter and close it first.",
+  WA_STOPPED: "This tester opted out. Choose another verified tester.",
+  WA_WINDOW: "WhatsApp is unavailable or the reply window has closed.",
+  WA_DISABLED: "WhatsApp testing is disabled in this workspace.",
   TMS_UNAVAILABLE: "The sandbox isn’t responding. Try again or choose the local simulator.",
   MESSAGE_BLOCKED: "Remove any offer of a discount, refund or free delivery.",
   THREAD_LOCKED: "This conversation is closed or waiting for the TMS.",

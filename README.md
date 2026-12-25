@@ -1,6 +1,6 @@
 # Dellivery NDR Rescue
 
-A failed-delivery desk for COD shipments. A multilingual agent asks the customer to correct the problem in a WhatsApp-style web chat. It reads back the proposed action and waits for confirmation before writing to the TMS. Operators can inspect the shipment, take over a chat or review the full timeline.
+A failed-delivery desk for COD shipments. A multilingual agent works over web chat or the [Meta WhatsApp Cloud API](#whatsapp-cloud-api). It reads back the proposed action and waits for confirmation before writing to the TMS. Operators can inspect the shipment, take over a chat or review the full timeline.
 
 [Discovery and rollout](docs/discovery.md) · [Demo script and incident walkthrough](docs/walkthrough.md) · [Sandbox API](https://d2fx6o52qv8n2b.cloudfront.net/)
 
@@ -24,6 +24,28 @@ Open **http://127.0.0.1:3000**. `npm run dev` type-checks and builds the UI, the
 - **Test without a network:** Select **Local simulation**. Try a language, brand rule or takeover. The public overview starts with synthetic history. Edits are private to a signed browser session. History is generated at process start; live test chats persist in SQLite.
 - **Chat from a phone:** Open a thread → **Customer view → Copy chat link**. The URL fragment contains a signed capability for this conversation. Anyone with the link can act as that customer; treat it as private. Serve over HTTPS for remote use.
 - **Connect the desk:** Create a separate tenant with `POST /v1/sandbox/tenants` and JSON `{"name":"NDR pilot"}`. Put its `api_key` into `TMS_API_KEY` and set a random `OPS_TOKEN` of at least 16 characters. Restart, open the profile menu → **Open private workspace** and enter the token. The background worker scans `next_page` until the feed ends, then repeats. Public sessions cannot list these conversations.
+
+## WhatsApp Cloud API
+
+The private desk supports **Meta's test sender and up to five verified testers**. Each test creates a fresh sandbox shipment. Feed imports, public demos and evaluator conversations cannot initiate WhatsApp messages. Leave the WhatsApp credentials empty for web-only operation.
+
+1. Set up the private desk above with `TMS_API_KEY`, `OPS_TOKEN` and `ALLOW_SANDBOX=true`. In [Meta App Dashboard](https://developers.facebook.com/apps), follow [Get started](https://developers.facebook.com/documentation/business-messaging/whatsapp/get-started). Choose the WhatsApp use case, open **API Setup**, select the test sender and verify each **To** number. Send the sample message from Meta to establish the test chat.
+2. Set these five variables together in your private `.env` or **Render → Environment**. Restart the server or recreate the container to load them. Partial configuration fails startup. Never commit these values.
+
+   | Variable | Value |
+   | --- | --- |
+   | `WHATSAPP_PHONE_NUMBER_ID` | Numeric **Phone number ID** under the test sender. The business account ID and display number are different values. |
+   | `WHATSAPP_ACCESS_TOKEN` | Meta access token with `whatsapp_business_messaging`. Replace the temporary token before it expires. |
+   | `WHATSAPP_APP_SECRET` | App settings → Basic → App secret. Used for POST signatures. |
+   | `WHATSAPP_VERIFY_TOKEN` | Create a separate secret with `openssl rand -hex 32` (minimum 16 characters). Use the same value in Meta's webhook configuration. |
+   | `WHATSAPP_TEST_RECIPIENTS` | One to five verified phone numbers in international digits, comma-separated, e.g. `15551230001,15551230002`. Use the sender IDs WhatsApp reports. |
+
+3. In **WhatsApp → Configuration** (or **Use cases → Customize → Configuration**), set **Callback URL** to `https://<your-host>/api/whatsapp/webhook`. Supply the verify token, choose **Verify and save**, then subscribe to **messages** for the test account. Use a stable public HTTPS host. Disable request body and query-string logging at the proxy. [Meta webhook setup](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint).
+4. Open **Private workspace → WhatsApp test**, choose the tester, failure reason and language, then **Create test**. Send `START` from that phone to Meta’s test sender. Wait for the NDR opener, respond with the requested correction and confirm it in a separate message. Check **Timeline** for delivery receipts and the TMS result. **Take over** switches to operator replies. Use **Filters → Source → WhatsApp** to find the test again. Only one conversation per tester can be open; use **Take over → Close chat** to end an unfinished test.
+
+**Optional invitation:** `WHATSAPP_TEMPLATE_NAME=hello_world` and `WHATSAPP_TEMPLATE_LANGUAGE=en_US` enable an explicit consent checkbox for Meta's sample template if available on your test account. The operator must select it for each invitation. Only approved templates with no variables are supported. The tester still sends `START` to begin the shipment conversation. Free-form messages and the one reminder are restricted to the 24 hours following the latest customer message. Check [Meta pricing](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing) before using a paid sender. The Graph API version defaults to `v25.0` and can be set via `WHATSAPP_GRAPH_VERSION`.
+
+**Delivery and privacy:** Only text and button/list replies from configured phone numbers are processed. The server verifies the raw `X-Hub-Signature-256` signature, stores the selected event in an encrypted SQLite inbox and returns HTTP 200 before running the agent. The four-second worker deduplicates message IDs and sends queued replies. Recipient mappings use keyed identifiers. Meta receives the recipient and outgoing message text. The operator UI displays masked tester numbers and per-message states. **Accepted** means Graph accepted the request; **delivered** and **read** come from webhooks. Check ambiguous sends in Meta before contacting again: the worker avoids automatically repeating a send that may have succeeded. `STOP` suppresses further tests for the sender/recipient pair and allows one acknowledgement within the window. Use a different tester after opting out.
 
 ## Evaluator
 
@@ -57,7 +79,7 @@ Send the customer's confirmation as a separate turn. Requests await the agent an
 
 | Check | Command | Coverage |
 | --- | --- | --- |
-| Offline tests | `npm test` | API contracts, simultaneous confirmations, response loss after commit, rate limits, pagination, reminders, encrypted persistence, language and policy, and mocked model routing |
+| Offline tests | `npm test` | API contracts, simultaneous confirmations, response loss after commit, rate limits, pagination, reminders, encrypted persistence, language and policy, mocked model routing, signed WhatsApp webhooks and mocked Graph sends |
 | Production build | `npm run build` | Strict TypeScript + Vite |
 | Browser | `npm run browser` | Running app, Chrome (set `CHROME_BIN` if needed), five viewport widths, chat, takeover, timeline, filters, analytics, rules |
 | Hosted sandbox | `APP_URL=http://127.0.0.1:3000 npm run sandbox` | Requires enabled hooks; creates a fresh tenant, exercises five mutations, then reads the actual TMS timelines |
@@ -77,6 +99,7 @@ flowchart LR
   P --> A[Agent and brand policy]
   E[Evaluation hooks] --> A
   A <--> C[Customer web chat]
+  A <--> M[WhatsApp Cloud API test sender]
   A <--> D[(Encrypted SQLite records)]
   D --> W[Durable write queue]
   W --> T
@@ -113,4 +136,4 @@ Use one always-on replica. Compose binds to loopback and persists the database a
 | `OPENROUTER_API_KEY`, `OPENROUTER_CLASSIFIER_MODEL` | unset, `google/gemini-2.5-flash-lite` | Optional structured intent classifier for ambiguous replies |
 | `AGENTROUTER_API_KEY`, `AGENTROUTER_LLM_MODEL` | unset, `deepseek-v4-flash` | Optional DeepSeek clarification planner |
 
-**Pilot limits:** chat delivery is through this web channel. No real WhatsApp or outbound voice provider is connected. The private workspace uses a shared access token and chat links remain valid until key rotation. Before real traffic, add operator SSO, expiring channel access, consent and retention controls, a shared limiter and job leases for multiple replicas, and upstream suppression synchronization when importing a pre-existing tenant.
+**Pilot limits:** WhatsApp supports explicit sandbox tests only. There is no voice provider. The private workspace uses a shared access token and web chat links remain valid until key rotation. Before real traffic, add operator SSO, expiring channel access, consent and retention controls, a shared limiter and job leases for multiple replicas, and upstream suppression synchronization when importing a pre-existing tenant.

@@ -36,16 +36,39 @@ function NewConversation({
   close,
   open,
   live,
+  whatsapp,
 }: {
   close: () => void;
   open: (id: string) => void;
   live: boolean;
+  whatsapp?: Dashboard["whatsapp"] | null;
 }) {
-  const [remote, toggle] = useState(live),
+  const [remote, toggle] = useState(live || !!whatsapp),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  if (whatsapp === null)
+    return (
+      <Dialog title="Set up WhatsApp" onClose={close}>
+        <p>
+          Enable sandbox creation and configure the Meta test sender, access token, app secret, verification
+          token and verified testers on the server.
+        </p>
+        <p>
+          Subscribe to <strong>messages</strong> in Meta using this callback:
+        </p>
+        <p style={{ overflowWrap: "anywhere" }}>{location.origin}/api/whatsapp/webhook</p>
+        <a
+          className="btn small"
+          href="https://github.com/AamanPrime/dellivery-ndr-rescue#whatsapp-cloud-api"
+          target="_blank"
+          rel="noreferrer"
+        >
+          Setup instructions
+        </a>
+      </Dialog>
+    );
   return (
-    <Dialog title="New conversation" onClose={close}>
+    <Dialog title={whatsapp ? "WhatsApp test" : "New conversation"} onClose={close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -53,12 +76,22 @@ function NewConversation({
           setError("");
           try {
             const form = new FormData(e.currentTarget);
-            const c = await request<Detail>("ops/new", {
-              live: remote,
-              reason: form.get("reason"),
-              lang: form.get("lang"),
-              brand: form.get("brand") ?? brands[0],
-            });
+            const c = await request<Detail>(
+              whatsapp ? "ops/whatsapp" : "ops/new",
+              whatsapp
+                ? {
+                    tester: form.get("tester"),
+                    reason: form.get("reason"),
+                    lang: form.get("lang"),
+                    invite: form.has("invite"),
+                  }
+                : {
+                    live: remote,
+                    reason: form.get("reason"),
+                    lang: form.get("lang"),
+                    brand: form.get("brand") ?? brands[0],
+                  },
+            );
             open(c.id);
           } catch (e) {
             setError((e as Error).message);
@@ -78,10 +111,24 @@ function NewConversation({
           </div>
         )}
         <p>
-          {remote
-            ? "Create a test shipment in the TMS sandbox, then reply as the customer. The sandbox assigns the brand."
-            : "Try the agent with a simulated shipment and your brand rules. Changes stay in this workspace."}
+          {whatsapp
+            ? "Create a fresh sandbox shipment. After creation, send START from the selected phone to your Meta test number."
+            : remote
+              ? "Create a test shipment in the TMS sandbox, then reply as the customer. The sandbox assigns the brand."
+              : "Try the agent with a simulated shipment and your brand rules. Changes stay in this workspace."}
         </p>
+        {whatsapp && (
+          <label className="field">
+            Verified tester
+            <select name="tester">
+              {whatsapp.testers.map(({ key, label }, i) => (
+                <option key={key} value={key}>
+                  Tester {i + 1} · {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {!remote && (
           <label className="field">
             Brand
@@ -112,13 +159,21 @@ function NewConversation({
             ))}
           </select>
         </label>
+        {whatsapp?.template && (
+          <p>
+            <label>
+              <input type="checkbox" name="invite" /> The tester agreed to receive the{" "}
+              <strong>{whatsapp.template}</strong> template. Send it now.
+            </label>
+          </p>
+        )}
         {error && <div className="error">{error}</div>}
         <div className="actions">
           <button type="button" className="btn" onClick={close}>
             Cancel
           </button>
           <button disabled={busy} className="btn primary">
-            {busy ? "Creating…" : "Start conversation"}
+            {busy ? "Creating…" : whatsapp ? "Create test" : "Start conversation"}
           </button>
         </div>
       </form>
@@ -448,10 +503,10 @@ function Ops({ route }: { route: string }) {
                 <ChevronDown />
               </label>
             )}
-            {(page === "overview" || page === "conversations") && data?.workspace !== "private" && (
+            {(page === "overview" || page === "conversations") && (
               <button className="btn primary" onClick={() => setCreate(true)}>
                 <Plus />
-                New conversation
+                {data?.workspace === "private" ? "WhatsApp test" : "New conversation"}
               </button>
             )}
           </div>
@@ -490,10 +545,11 @@ function Ops({ route }: { route: string }) {
             {create && (
               <NewConversation
                 live={data.sandbox}
+                whatsapp={data.workspace === "private" ? (data.whatsapp ?? null) : undefined}
                 close={() => setCreate(false)}
                 open={(id) => {
                   setCreate(false);
-                  setDialog({ id, preview: true });
+                  setDialog({ id, preview: data.workspace !== "private" });
                   void refresh();
                 }}
               />

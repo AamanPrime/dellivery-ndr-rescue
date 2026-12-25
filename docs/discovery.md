@@ -15,7 +15,7 @@ Poll all open NDR pages repeatedly because webhook delivery is unreliable. Dedup
 
 Use English, Hindi, Hinglish and Tamil; follow the customer's reply language. Send one reminder after 30 minutes of silence, then queue for ops after another 90 minutes. These intervals are pilot assumptions. Abuse closes politely without changing a shipment. STOP blocks contact immediately, acknowledges once and records opt-out in the TMS.
 
-**Scope boundary:** WhatsApp-style web chat, one confirmed intervention per NDR, manual takeover and configurable brand policy. The carrier handles payment collection, route capacity and final delivery scans. No proactive calls, refunds, discounts, free-shipping promises, automated cross-city rerouting or delivery guarantees. A real WhatsApp launch requires consent, approved templates, provider receipts, quiet hours and a reviewed retention policy.
+**Scope boundary:** Web chat and [Meta WhatsApp test conversations](../README.md#whatsapp-cloud-api), one confirmed intervention per NDR, manual takeover and configurable brand policy. The carrier handles payment collection, route capacity and final delivery scans. No proactive calls, refunds, discounts, free-shipping promises, automated cross-city rerouting or delivery guarantees. A production WhatsApp launch requires a verified customer-to-shipment mapping, consent records, approved NDR templates, quiet hours and a reviewed retention policy.
 
 ## Four-week scorecard
 

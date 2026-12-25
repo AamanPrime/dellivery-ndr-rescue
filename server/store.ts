@@ -29,6 +29,8 @@ export class Store {
       CREATE INDEX IF NOT EXISTS by_id ON threads(id);
       CREATE INDEX IF NOT EXISTS suppressed ON threads(contact,stopped);
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v BLOB);
+      CREATE TABLE IF NOT EXISTS wa_inbox (key TEXT PRIMARY KEY, space TEXT, payload BLOB);
+      CREATE INDEX IF NOT EXISTS pending_wa ON wa_inbox(space) WHERE payload IS NOT NULL;
     `);
     if (this.get<string>("version") !== "1") this.set("version", "1");
   }
@@ -53,6 +55,33 @@ export class Store {
   }
   set(key: string, value: unknown) {
     this.db.prepare("INSERT OR REPLACE INTO kv(k,v) VALUES(?,?)").run(key, this.seal(value));
+  }
+  enqueue(space: string, key: string, payload: unknown) {
+    return (
+      this.db
+        .prepare("INSERT OR IGNORE INTO wa_inbox(key,space,payload) VALUES(?,?,?)")
+        .run(key, space, this.seal(payload)).changes > 0
+    );
+  }
+  inbox<T>(space: string) {
+    return this.db
+      .prepare(
+        "SELECT key,payload FROM wa_inbox WHERE space=? AND payload IS NOT NULL ORDER BY rowid LIMIT 100",
+      )
+      .all(space)
+      .map((row) => ({ key: String(row.key), event: this.open<T>(row.payload) }));
+  }
+  acknowledge(key: string) {
+    // Retain only the keyed event digest for replay protection.
+    this.db.prepare("UPDATE wa_inbox SET payload=NULL WHERE key=?").run(key);
+  }
+  latest(space: string, contact: string) {
+    const row = this.db
+      .prepare(
+        "SELECT body FROM threads WHERE contact=? AND space=? AND source='whatsapp' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(contact, space);
+    return row && this.open<Thread>(row.body);
   }
   touch(space: string) {
     this.revision.set(space, crypto.randomUUID());

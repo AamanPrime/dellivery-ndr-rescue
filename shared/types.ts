@@ -76,7 +76,13 @@ export interface Ndr {
   address: { city: string; pincode?: string; line1?: string };
   status?: string;
 }
-export type Message = { from: "agent" | "customer" | "operator"; text: string; at: number };
+export type Delivery = "queued" | "unknown" | "accepted" | "sent" | "delivered" | "read" | "failed" | "blocked";
+export type Message = {
+  from: "agent" | "customer" | "operator";
+  text: string;
+  at: number;
+  delivery?: Delivery;
+};
 export type Event = { at: number; title: string; detail?: string };
 export interface Summary {
   id: string;
@@ -93,7 +99,7 @@ export interface Summary {
   sent: number;
   received: number;
   last: string;
-  source: "demo" | "sandbox" | "feed" | "eval";
+  source: "demo" | "sandbox" | "feed" | "eval" | "whatsapp";
 }
 export interface Detail extends Summary {
   shipment: Ndr;
@@ -104,6 +110,7 @@ export interface Detail extends Summary {
   pending: boolean;
   stopped: boolean;
   link?: string;
+  replyUntil?: number;
 }
 export interface Dashboard {
   rows: Summary[];
@@ -112,6 +119,7 @@ export interface Dashboard {
   sandbox: boolean;
   cost: number;
   poll?: { at?: number; ok: boolean; page: number };
+  whatsapp?: { testers: { key: string; label: string }[]; template?: string };
 }
 export const rescued = (r: Summary) =>
   r.outcome === "reattempt" || r.outcome === "address_update" || r.outcome === "prepaid";

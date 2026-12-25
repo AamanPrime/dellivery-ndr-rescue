@@ -34,7 +34,10 @@ function FilterDialog({
     },
     reason: { label: "NDR reason", options: reasons },
     language: { label: "Language", options: languages },
-    source: { label: "Source", options: { demo: "Simulation", sandbox: "Live sandbox", feed: "TMS feed" } },
+    source: {
+      label: "Source",
+      options: { demo: "Simulation", sandbox: "Live sandbox", feed: "TMS feed", whatsapp: "WhatsApp" },
+    },
   };
   return (
     <Dialog onClose={close} title="Filter conversations">

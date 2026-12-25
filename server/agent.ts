@@ -46,6 +46,9 @@ export interface Thread extends Detail {
   job?: { key: string; change: Change; tries: number };
   unrecognized?: number;
   seen?: Record<string, number>;
+  template?: { name: string; language: { code: string } };
+  stopAck?: number;
+  sending?: number;
 }
 export type Context = {
   gateway: Gateway;
@@ -60,15 +63,23 @@ export function record(c: Thread, at: number, title: string, detail?: string) {
   c.events.push({ at, title, detail });
   c.updated = at;
 }
-function message(c: Thread, at: number, text: string, from: "agent" | "customer" | "operator" = "agent") {
-  c.messages.push({ at, text, from });
+export function message(
+  c: Thread,
+  at: number,
+  text: string,
+  from: "agent" | "customer" | "operator" = "agent",
+) {
+  const queued = c.source === "whatsapp" && from !== "customer";
+  c.messages.push({ at, text, from, ...(queued && { delivery: "queued" as const }) });
   if (from === "customer") c.received++;
-  else c.sent++;
+  else if (!queued) c.sent++;
   c.last = text;
   record(
     c,
     at,
-    { agent: "Agent sent a message", customer: "Customer replied", operator: "Operator replied" }[from],
+    queued
+      ? "WhatsApp message queued"
+      : { agent: "Agent sent a message", customer: "Customer replied", operator: "Operator replied" }[from],
   );
 }
 function handoff(c: Thread, at: number, why: string, silent = false) {
@@ -128,10 +139,16 @@ export function start(
     record(c, now, suppressed ? "Contact suppressed" : "Already closed in TMS");
     return c;
   }
-  const opening = opener(lang, n, policy);
+  if (source === "whatsapp") {
+    c.due = undefined;
+    record(c, now, "Waiting for WhatsApp START");
+  } else begin(c, now, policy);
+  return c;
+}
+export function begin(c: Thread, now: number, policy: Policy) {
+  const opening = opener(c.language, c.shipment, policy);
   if (opening.restricted) handoff(c, now, "Brand requires review");
   else message(c, now, opening.text);
-  return c;
 }
 export function summary(c: Thread): Summary {
   const {
@@ -170,8 +187,8 @@ export function summary(c: Thread): Summary {
   };
 }
 export function detail(c: Thread): Detail {
-  const { shipment, messages, events, proposal, change, pending, stopped } = c;
-  return { ...summary(c), shipment, messages, events, proposal, change, pending, stopped };
+  const { shipment, messages, events, proposal, change, pending, stopped, replyUntil } = c;
+  return { ...summary(c), shipment, messages, events, proposal, change, pending, stopped, replyUntil };
 }
 const options = (c: Thread, now: number) =>
   validDays(now)
@@ -258,6 +275,7 @@ export async function customer(c: Thread, input: string, ctx: Context) {
     c.outcome = "opt_out";
     record(c, now, "Opt-out recorded", "All further contact blocked");
     send("stopped");
+    if (c.source === "whatsapp") c.stopAck = c.messages.length - 1;
     await commit(c, { kind: "opt_out" }, ctx);
     return;
   }
@@ -471,7 +489,7 @@ export async function tick(c: Thread, ctx: Context) {
   c.reminder = ctx.now;
   c.due = ctx.now + (ctx.handoffMs ?? 90 * 60_000);
   message(c, ctx.now, say(c.language, "reminder"));
-  record(c, ctx.now, "One reminder sent");
+  record(c, ctx.now, c.source === "whatsapp" ? "One reminder queued" : "One reminder sent");
 }
 export function operator(c: Thread, op: "take" | "release" | "send" | "close", text: string, now: number) {
   if (c.stopped || c.pending || c.finished) throw new Failure(409, "THREAD_LOCKED");
