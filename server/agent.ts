@@ -30,6 +30,7 @@ import {
   type Address,
 } from "./nlu.ts";
 import { digest, Failure, type Gateway } from "./tms.ts";
+import type { Route } from "./model-router.ts";
 
 export interface Thread extends Detail {
   space: string;
@@ -53,6 +54,7 @@ export type Context = {
   now: number;
   clock?: () => number;
   handoffMs?: number;
+  route?: Route;
 };
 export function record(c: Thread, at: number, title: string, detail?: string) {
   c.events.push({ at, title, detail });
@@ -406,6 +408,7 @@ export async function customer(c: Thread, input: string, ctx: Context) {
       keep ||
       cash ||
       intent === "reschedule" ||
+      /^(?:deliver(?: it)?|delivery chahiye|डिलीवरी चाहिए|பார்சல் வேண்டும்)[.!।]?$/iu.test(text) ||
       (yes && c.reason !== "ADDRESS_ISSUE"))
   ) {
     if (!policy.actions.includes("reattempt")) return handoff(c, now, "Scheduling disabled");
@@ -427,6 +430,35 @@ export async function customer(c: Thread, input: string, ctx: Context) {
   }
   c.unrecognized = (c.unrecognized ?? 0) + 1;
   if (c.unrecognized >= 3) return handoff(c, now, "Repeated unclear replies");
+  if (!offTopic && ctx.route) {
+    const routed = await ctx.route(text, { reason: c.reason, language: c.language, actions: policy.actions });
+    if (routed && routed.step !== "redirect") {
+      const repliedAt = ctx.clock?.() ?? now;
+      record(
+        c,
+        repliedAt,
+        routed.usedPlanner ? "AgentRouter selected a clarification" : "OpenRouter classified the request",
+      );
+      switch (routed.step) {
+        case "ask_day":
+          c.mode = "schedule";
+          message(c, repliedAt, `${say(c.language, "askDay")} ${options(c, repliedAt)}`);
+          return;
+        case "ask_address":
+          c.mode = "address";
+          message(c, repliedAt, say(c.language, "ADDRESS_ISSUE", c.brand));
+          return;
+        case "ask_payment":
+          message(c, repliedAt, say(c.language, "askPayment"));
+          return;
+        case "ask_return":
+          message(c, repliedAt, say(c.language, "askReturn"));
+          return;
+        case "handoff":
+          return handoff(c, repliedAt, "Unclear request needs a person");
+      }
+    }
+  }
   record(c, now, "Redirected to delivery");
   message(c, now, `${say(c.language, "redirect")} ${say(c.language, c.reason, c.brand)}`);
 }

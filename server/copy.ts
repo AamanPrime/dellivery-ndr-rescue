@@ -183,6 +183,18 @@ const copy = {
     "Delivery system ka response baaki hai. Dobara confirm karne ki zaroorat nahi hai.",
     "டெலிவரி அமைப்பின் பதிலுக்காகக் காத்திருக்கிறோம். மீண்டும் உறுதிப்படுத்த வேண்டாம்.",
   ],
+  askPayment: [
+    "Would you like to pay online or keep cash on delivery? Please choose one.",
+    "ऑनलाइन भुगतान करेंगे या डिलीवरी पर नकद देंगे? कृपया एक विकल्प चुनें।",
+    "Online pay karna hai ya delivery par cash dena hai? Ek option bata dein.",
+    "ஆன்லைனில் செலுத்த விரும்புகிறீர்களா அல்லது பார்சல் பெறும்போது பணம் செலுத்துவீர்களா? ஒன்றைத் தேர்ந்தெடுக்கவும்.",
+  ],
+  askReturn: [
+    "Do you still want this delivery, or would you like to return it to the sender? Reply ‘deliver’ or ‘return it’.",
+    "क्या डिलीवरी अभी भी चाहिए या ऑर्डर वापस भेजें? ‘डिलीवरी चाहिए’ या ‘वापस भेजें’ लिखें।",
+    "Delivery abhi bhi chahiye ya order wapas bhej dein? ‘Delivery chahiye’ ya ‘wapas bhej do’ likhein.",
+    "இன்னும் பார்சல் வேண்டுமா அல்லது திருப்பி அனுப்பலாமா? ‘பார்சல் வேண்டும்’ அல்லது ‘திருப்பி அனுப்புங்கள்’ எனப் பதிலளிக்கவும்.",
+  ],
   morning: ["morning", "सुबह", "subah", "காலை"],
   afternoon: ["afternoon", "दोपहर", "dopahar", "மதியம்"],
   evening: ["evening", "शाम", "shaam", "மாலை"],

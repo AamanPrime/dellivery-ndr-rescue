@@ -4,11 +4,13 @@ A failed-delivery desk for COD shipments. A multilingual agent asks the customer
 
 [Discovery and rollout](docs/discovery.md) · [Demo script and incident walkthrough](docs/walkthrough.md) · [Sandbox API](https://d2fx6o52qv8n2b.cloudfront.net/)
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/AamanPrime/dellivery-ndr-rescue)
+
 ![Rescue overview showing a simulated operations queue](docs/overview.png)
 
 ## Run locally
 
-Requires **Node 22.19+** with built-in SQLite. No model credentials are needed.
+Requires **Node 22.19+** with built-in SQLite. The local path works without model credentials.
 
 ```sh
 npm ci
@@ -55,7 +57,7 @@ Send the customer's confirmation as a separate turn. Requests await the agent an
 
 | Check | Command | Coverage |
 | --- | --- | --- |
-| Offline tests | `npm test` | API contracts, simultaneous confirmations, response loss after commit, rate limits, pagination, reminders, encrypted persistence, language and policy |
+| Offline tests | `npm test` | API contracts, simultaneous confirmations, response loss after commit, rate limits, pagination, reminders, encrypted persistence, language and policy, and mocked model routing |
 | Production build | `npm run build` | Strict TypeScript + Vite |
 | Browser | `npm run browser` | Running app, Chrome (set `CHROME_BIN` if needed), five viewport widths, chat, takeover, timeline, filters, analytics, rules |
 | Hosted sandbox | `APP_URL=http://127.0.0.1:3000 npm run sandbox` | Requires enabled hooks; creates a fresh tenant, exercises five mutations, then reads the actual TMS timelines |
@@ -65,7 +67,7 @@ The client pack is intentionally excluded from source control. Download [pilot p
 
 **Measured pilot replay:** 300/300 on the supplied examples: 94 English, 88 Hinglish, 69 Hindi, 49 Tamil. The harness uses a synthetic Monday clock so +1 and +2 are valid and an offline PIN fixture. Sunday, expired dates and lost responses have separate tests. These examples informed development; performance on unseen customers is unknown.
 
-**Cost model:** 820 outbound messages × assumed ₹0.35 / 183 confirmed rescue actions = **₹1.57 per provisional rescue**. This includes messages on unsuccessful cases and excludes infrastructure, human time and payment fees. The local classifier has no remote inference bill. `COST_PER_MESSAGE_INR` sets the dashboard assumption; pass it in the shell for replay. Verify savings against final scans and a holdout before claiming RTO reduction.
+**Cost model:** 820 outbound messages × assumed ₹0.35 / 183 confirmed rescue actions = **₹1.57 per provisional rescue**. This includes messages on unsuccessful cases and excludes infrastructure, human time, payment fees and any remote model charges. The replay runs offline. `COST_PER_MESSAGE_INR` sets the dashboard assumption; pass it in the shell for replay. Verify savings against final scans and a holdout before claiming RTO reduction.
 
 ## How it works
 
@@ -81,13 +83,17 @@ flowchart LR
   A <--> O[Operations console]
 ```
 
-- **Understanding:** `server/nlu.ts` builds an in-memory character n-gram TF-IDF index from short multilingual examples. Similar utterances vote on intent. Script detection, explicit safety rules, address extraction, date parsing and confirmation checks constrain the result. Approved Hindi, English, Hinglish and Tamil copy lives in `server/copy.ts`. No LLM prompts, external AI logs or model-generated promises.
+- **Understanding:** `server/nlu.ts` parses common replies locally. For eligible ambiguous turns, `server/model-router.ts` sends a fixed set of non-identifying cues to **OpenRouter / Gemini 2.5 Flash-Lite** for classification, then **AgentRouter / DeepSeek V4 Flash** to choose the next question or handoff from an allowlist. The model can neither write to the TMS nor generate customer-facing prose. Approved Hindi, English, Hinglish and Tamil copy lives in `server/copy.ts`. Timeouts, quota exhaustion and invalid responses fall back to the classifier's allowed clarification or local handling.
 - **State and consent:** `server/agent.ts` separates proposed changes from acknowledged changes. Today through +3 days in IST, excluding Sundays, is checked again on confirmation. Address writes require a house number, landmark and serviceable six-digit PIN. The carrier sends the prepaid link. A return requires confirmation. Abuse closes politely. An unreplied opener receives one reminder, then a silent handoff. Operators can pause, reply, resume or close.
 - **Transport reliability:** `server/tms.ts` shares a sliding limit of 30 calls/minute per key across polling, lookups, writes and retries. Transients receive five attempts with exponential backoff and jitter. 429s defer all calls for that key according to `Retry-After`. A write key is derived from NDR, AWB and the confirmed operation. The pending operation is committed locally before sending it. After repeated ambiguous failures, verify the exact shipment state and retry with the same key. Some TMS mutations keep the NDR open; a durable unique reference prevents re-contact on subsequent scans.
-- **Privacy:** Original phone and street fields are discarded on ingestion. Private-feed suppression uses a keyed contact identifier; fresh sandbox scenarios are scoped to the shipment because the sandbox reuses a placeholder phone. Messages, summaries and evaluator credentials are sealed with AES-256-GCM at rest. The app does not log request bodies or customer text. Exports omit customer names, chat content and addresses.
+- **Privacy:** Original phone and street fields are discarded on ingestion. Private-feed suppression uses a keyed contact identifier; fresh sandbox scenarios are scoped to the shipment because the sandbox reuses a placeholder phone. Messages, summaries and evaluator credentials are sealed with AES-256-GCM at rest. The two gateways receive category labels, a language code and an NDR reason; they receive no customer text, names, phone numbers, addresses, transcript or AWB. The app does not log request bodies or customer text. Exports omit customer names, chat content and addresses.
 - **Metrics:** “Contacted” means at least one outbound message. “Resolved” means a confirmed TMS outcome, including RTO. Rescue rate is confirmed re-attempts, address changes and prepaid switches divided by contacted shipments in the cohort. Median resolution measures first contact to confirmed outcome. The sandbox does not provide final delivery scans. The dashboard refreshes every five seconds and filters by conversation start time.
 
 ## Deployment
+
+**Render:** Use the deploy button above. The Blueprint provisions a paid single Docker instance in Singapore, an attached 1 GB disk at `/data`, the health check and generated storage/access keys. Supply a fresh sandbox `TMS_API_KEY` and both AI gateway keys in the Render dashboard. No keys belong in Git or chat. The evaluator routes are enabled for judging through the Blueprint; to disable them for a customer rollout, set `ENABLE_EVAL` to `false` in the Blueprint before syncing it again. After deployment, verify health and run `APP_URL=https://<your-service>.onrender.com npm run sandbox` to check the exact evaluation hooks. Read the dashboard-generated `OPS_TOKEN` in Render to open the private queue.
+
+**Docker on your own host:**
 
 ```sh
 docker compose up --build -d
@@ -104,5 +110,7 @@ Use one always-on replica. Compose binds to loopback and persists the database a
 | `DATA_DIR`, `DATA_KEY` | `.data`, auto-generated | Persistent data and optional base64-encoded 32-byte key. Back up both; use a secret manager in production. |
 | `REMINDER_MINUTES`, `HANDOFF_MINUTES` | `30`, `90` | Delays from opening to reminder and from reminder to ops |
 | `COST_PER_MESSAGE_INR` | `0.35` | Estimated outbound cost |
+| `OPENROUTER_API_KEY`, `OPENROUTER_CLASSIFIER_MODEL` | unset, `google/gemini-2.5-flash-lite` | Optional structured intent classifier for ambiguous replies |
+| `AGENTROUTER_API_KEY`, `AGENTROUTER_LLM_MODEL` | unset, `deepseek-v4-flash` | Optional DeepSeek clarification planner |
 
 **Pilot limits:** chat delivery is through this web channel. No real WhatsApp or outbound voice provider is connected. The private workspace uses a shared access token and chat links remain valid until key rotation. Before real traffic, add operator SSO, expiring channel access, consent and retention controls, a shared limiter and job leases for multiple replicas, and upstream suppression synchronization when importing a pre-existing tenant.

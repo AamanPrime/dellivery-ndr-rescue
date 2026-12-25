@@ -12,6 +12,7 @@ import {
 } from "../shared/types.ts";
 import { customer, detail, operator, record, start, tick, type Thread } from "./agent.ts";
 import { seed, synthetic } from "./demo.ts";
+import { modelRouter } from "./model-router.ts";
 import { Locks, Store } from "./store.ts";
 import { demoTms, digest, Failure, Tms } from "./tms.ts";
 
@@ -41,6 +42,10 @@ const configSchema = z.object({
   REMINDER_MINUTES: z.coerce.number().positive().default(30),
   HANDOFF_MINUTES: z.coerce.number().positive().default(90),
   COST_PER_MESSAGE_INR: z.coerce.number().nonnegative().default(0.35),
+  OPENROUTER_API_KEY: z.string().trim().optional(),
+  OPENROUTER_CLASSIFIER_MODEL: z.string().min(1).default("google/gemini-2.5-flash-lite"),
+  AGENTROUTER_API_KEY: z.string().trim().optional(),
+  AGENTROUTER_LLM_MODEL: z.string().min(1).default("deepseek-v4-flash"),
 });
 const messages = (c: Thread, from = 0) =>
   c.messages
@@ -49,7 +54,7 @@ const messages = (c: Thread, from = 0) =>
     .map(({ text }) => ({ text }));
 export async function createApp(
   env: NodeJS.ProcessEnv = process.env,
-  options: { http?: typeof fetch; empty?: boolean; time?: () => number } = {},
+  options: { http?: typeof fetch; modelHttp?: typeof fetch; empty?: boolean; time?: () => number } = {},
 ) {
   const config = configSchema.parse(env);
   const now = options.time ?? Date.now;
@@ -65,12 +70,20 @@ export async function createApp(
   const policy = (s: string, b: string) => policies(s)[b] ?? standard;
   const save = (c: Thread) => store.save(c);
   const client = (key: string) => new Tms(key, options.http);
+  const route = modelRouter(
+    {
+      classifier: { key: config.OPENROUTER_API_KEY, model: config.OPENROUTER_CLASSIFIER_MODEL },
+      planner: { key: config.AGENTROUTER_API_KEY, model: config.AGENTROUTER_LLM_MODEL },
+    },
+    options.modelHttp,
+  );
   const context = (c: Thread) => ({
     now: now(),
     clock: now,
     save,
     policy: policy(c.space, c.brand),
     gateway: c.tenant ? client(c.tenant) : demoTms,
+    route,
     handoffMs: config.HANDOFF_MINUTES * 60000,
   });
   const load = (space: string, id: string) => {
