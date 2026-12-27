@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createOpenAI } from "@ai-sdk/openai";
 import type { Language, Policy, Reason } from "../shared/types.ts";
 
 const intent = z.enum(["schedule", "address", "payment", "return", "human", "unclear"]);
@@ -47,17 +48,33 @@ const response = z.object({
 
 // Separate gateways and budgets. Back away on 429; provider failure is never a
 // conversational failure and never triggers a duplicate write or an AI retry.
-function gateway(url: string, config: Model, http: typeof fetch, timeout: number) {
+function gateway(provider: "openrouter" | "agentrouter", config: Model, http: typeof fetch, timeout: number) {
   let inFlight = 0;
   let pausedUntil = 0;
   const starts: number[] = [];
+  const request: typeof fetch = async (url, init) => {
+    const res = await http(url, { ...init, redirect: "error" });
+    if (res.status === 429 || res.status >= 500) {
+      const retry = res.headers.get("Retry-After");
+      const ms = retry ? (Number.isFinite(+retry) ? +retry * 1000 : Date.parse(retry) - Date.now()) : 0;
+      pausedUntil = Date.now() + Math.max(5000, ms || 0);
+    } else if (res.status === 401 || res.status === 403) {
+      pausedUntil = Date.now() + 60_000;
+    }
+    return res;
+  };
+  const planner =
+    provider === "agentrouter" && config.key
+      ? createOpenAI({ baseURL: "https://agentrouter.org/v1", apiKey: config.key, fetch: request }).responses(
+          config.model,
+        )
+      : undefined;
   return async <T extends string>(
     input: object,
     instructions: string,
     field: string,
     values: readonly T[],
     schema: z.ZodType<T>,
-    structured: boolean,
   ): Promise<T | undefined> => {
     const now = Date.now();
     while (starts.length && starts[0] <= now - 60_000) starts.shift();
@@ -65,22 +82,39 @@ function gateway(url: string, config: Model, http: typeof fetch, timeout: number
     starts.push(now);
     inFlight++;
     try {
-      const res = await http(url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: config.model,
-          messages: [
-            {
-              role: "system",
-              content: `${instructions} Return only JSON with key "${field}" and one value from ${values.join(", ")}.`,
-            },
-            { role: "user", content: JSON.stringify(input) },
+      const system = `${instructions} Return only JSON with key "${field}" and one value from ${values.join(", ")}.`;
+      const signal = AbortSignal.timeout(timeout);
+      let content: string;
+      if (planner) {
+        const result = await planner.doGenerate({
+          prompt: [
+            { role: "system", content: system },
+            { role: "user", content: [{ type: "text", text: JSON.stringify(input) }] },
           ],
+          maxOutputTokens: 256,
           temperature: 0,
-          max_tokens: structured ? 64 : 256,
-          stream: false,
-          ...(structured && {
+          abortSignal: signal,
+          providerOptions: { openai: { store: false } },
+        });
+        const output = result.content.filter((part) => part.type === "text");
+        if (output.length !== 1 || result.finishReason.unified !== "stop") return;
+        content = output[0].text;
+      } else {
+        const res = await request("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            model: config.model,
+            messages: [
+              {
+                role: "system",
+                content: system,
+              },
+              { role: "user", content: JSON.stringify(input) },
+            ],
+            temperature: 0,
+            max_tokens: 64,
+            stream: false,
             provider: { require_parameters: true, data_collection: "deny" },
             response_format: {
               type: "json_schema",
@@ -96,21 +130,16 @@ function gateway(url: string, config: Model, http: typeof fetch, timeout: number
               },
             },
           }),
-        }),
-        signal: AbortSignal.timeout(timeout),
-        redirect: "error",
-      });
-      if (!res.ok) {
-        if (res.status === 429 || res.status >= 500) {
-          const retry = res.headers.get("Retry-After");
-          const ms = retry ? (Number.isFinite(+retry) ? +retry * 1000 : Date.parse(retry) - Date.now()) : 0;
-          pausedUntil = Date.now() + Math.max(5000, ms || 0);
+          signal,
+        });
+        if (!res.ok) {
+          await res.body?.cancel();
+          return;
         }
-        await res.body?.cancel();
-        return;
+        const envelope = response.parse(await res.json());
+        content = envelope.choices[0].message.content;
       }
-      const envelope = response.parse(await res.json());
-      const content = envelope.choices[0].message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+      content = content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
       return z
         .object({ [field]: schema })
         .strict()
@@ -126,8 +155,8 @@ function gateway(url: string, config: Model, http: typeof fetch, timeout: number
 
 export function modelRouter(config: { classifier: Model; planner: Model }, http = fetch): Route | undefined {
   if (!config.classifier.key && !config.planner.key) return;
-  const classify = gateway("https://openrouter.ai/api/v1/chat/completions", config.classifier, http, 2000);
-  const plan = gateway("https://agentrouter.org/v1/chat/completions", config.planner, http, 3200);
+  const classify = gateway("openrouter", config.classifier, http, 2000);
+  const plan = gateway("agentrouter", config.planner, http, 3200);
   return async (text, { reason, language, actions }) => {
     const signals = Object.entries(cues)
       .filter(([, pattern]) => pattern.test(text))
@@ -140,7 +169,6 @@ export function modelRouter(config: { classifier: Model; planner: Model }, http 
       "intent",
       intent.options,
       intent,
-      true,
     );
     const allowed = step.options.filter(
       (option) => !stepAction[option] || actions.includes(stepAction[option]),
@@ -151,7 +179,6 @@ export function modelRouter(config: { classifier: Model; planner: Model }, http 
       "step",
       allowed,
       step,
-      false,
     );
     if (next && allowed.includes(next)) return { step: next, usedPlanner: true };
     if (label && allowed.includes(shortcuts[label])) return { step: shortcuts[label], usedPlanner: false };

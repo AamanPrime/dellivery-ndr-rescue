@@ -46,7 +46,7 @@ const configSchema = z.object({
   OPENROUTER_API_KEY: z.string().trim().optional(),
   OPENROUTER_CLASSIFIER_MODEL: z.string().min(1).default("google/gemini-2.5-flash-lite"),
   AGENTROUTER_API_KEY: z.string().trim().optional(),
-  AGENTROUTER_LLM_MODEL: z.string().min(1).default("deepseek-v4-flash"),
+  AGENTROUTER_LLM_MODEL: z.string().min(1).default("deepseek-v4.1-flash"),
 });
 const messages = (c: Thread, from = 0) =>
   c.messages
