@@ -59,7 +59,7 @@ function NewConversation({
         <p style={{ overflowWrap: "anywhere" }}>{location.origin}/api/whatsapp/webhook</p>
         <a
           className="btn small"
-          href="https://github.com/AamanPrime/dellivery-ndr-rescue#whatsapp-cloud-api"
+          href="https://github.com/AamanPrime/dellivery-ndr-rescue/blob/main/docs/technical.md#whatsapp-cloud-api"
           target="_blank"
           rel="noreferrer"
         >
