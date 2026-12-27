@@ -2,7 +2,7 @@
 
 **Give a missed delivery a second chance before the parcel heads back.**
 
-[**Try the live demo →**](https://dellivery-ndr-rescue-3erv.onrender.com/) · [Five-minute walkthrough](docs/walkthrough.md) · [Pilot plan](docs/discovery.md)
+[**Try the live demo →**](https://dellivery-ndr-rescue-3erv.onrender.com/) · [Walkthrough](docs/walkthrough.md) · [Architecture](ARCHITECTURE.md) · [Setup](#setup) · [Pilot plan](docs/discovery.md)
 
 A customer missed the courier’s call. Another needs a day to get cash. A third left a landmark out of the address. Each order could still reach its buyer if the delivery team gets the right information in time.
 
@@ -64,3 +64,43 @@ The public demo runs in a browser. The private desk also supports [Meta’s What
 **[Open the live rescue desk →](https://dellivery-ndr-rescue-3erv.onrender.com/)**
 
 The demo may take about a minute to wake up after inactivity. Use sample customer details.
+
+## Setup
+
+From a fresh checkout with **Node.js 22.19+** and npm:
+
+```sh
+npm ci
+cp .env.example .env
+npm run dev
+```
+
+Open [localhost:3000](http://127.0.0.1:3000). The defaults in [`.env.example`](.env.example) run the local simulation without credentials. Keep `.env` private. Run `npm test` for the offline suite and `npm run build` for TypeScript and the production UI. To reproduce the replay, run `npm run eval -- /path/to/sample_conversations.jsonl` with the original pilot pack. Customer datasets are excluded from Git.
+
+### Test logins
+
+| Experience | How to access it |
+| --- | --- |
+| Public desk and customer chat | **No login.** Choose **New conversation → Local simulation**. Use **Customer view** to reply. A fresh browser session gets an isolated demo. |
+| Private desk | No shared test password. Set your sandbox `TMS_API_KEY` and a private `OPS_TOKEN` of at least 16 characters, restart, then choose **Open private workspace** in the profile menu. |
+| Evaluator | Set `ENABLE_EVAL=true` locally. The [first request](docs/technical.md#evaluator) supplies the evaluator's own sandbox key. Keep the returned conversation ID private. |
+
+### Feature status
+
+| Feature | Evidence and limits |
+| --- | --- |
+| Multilingual chat, timeline, takeover, brand rules and analytics | Available in the web demo with synthetic history. Local simulation makes no carrier writes. |
+| Carrier integration | Verified all five operations against the TMS sandbox. A successful booking does not establish final delivery. |
+| OpenRouter | Optional. A live `openrouter/free` test selected a valid clarification. Capacity varies; the local flow works without a key. |
+| WhatsApp | Signed webhook and reply flows tested with mocked Graph sends. Live phone delivery still needs verification with a configured Meta test sender. |
+| Production rollout | Pending. The free host can lose local state on restart. Automated outreach to imported shipments is disabled. |
+
+## AI usage log
+
+| Stage | AI contribution | How the work was checked |
+| --- | --- | --- |
+| Design and implementation | OpenCode assisted with interpreting the brief, drafting TypeScript and React code, TMS retries, WhatsApp, deployment configuration and documentation. | Type checks, browser walkthroughs and sandbox writes. |
+| Testing and iteration | AI helped write tests and investigate replay failures and provider errors. AgentRouter rejected the server client; the implementation switched to OpenRouter. | Offline tests, pilot replay and a synthetic live model request. The replay is a regression check, not a blind evaluation. |
+| Runtime | Local rules and a character-based classifier handle common messages. Optional OpenRouter inference selects an approved next step from fixed signals. | [Routing tests](tests/model-router.test.ts) check prompt privacy, fallback and consent. The model cannot call carrier tools or write customer-facing text. |
+
+[Configuration, deployment and evaluator examples](docs/technical.md) · [Data model and trade-offs](ARCHITECTURE.md#data-model)
