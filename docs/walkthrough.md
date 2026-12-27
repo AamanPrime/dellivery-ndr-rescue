@@ -20,7 +20,7 @@ The public overview is simulated history plus the browser session's test convers
 
 ## Trade-offs to defend
 
-- **Language and provider routing:** Rules and the local classifier handle common replies. OpenRouter classifies eligible ambiguous turns, and DeepSeek through AgentRouter chooses from approved next steps. These providers only receive fixed category labels, never message text, identifiers or addresses. The customer sees the proposed values before confirmation, and the third unclear turn goes to ops.
+- **Language and provider routing:** Rules and the local classifier handle common replies. OpenRouter's free model pool interprets eligible ambiguous turns and chooses from approved next steps. Only fixed labels leave the server for model inference. The customer sees the proposed values before confirmation, and the third unclear turn goes to ops.
 - **Polling:** the documented webhook can lose events. Repeated full scans recover shifted pages. A four-second page cadence leaves budget for customer actions under ordinary load. A long backlog calls for upstream capacity planning.
 - **Single process:** SQLite and per-thread serialization keep the pilot deployable. Multi-replica operation needs shared locks, shared throttling, transactional jobs and a common suppression registry.
 - **Measurement:** compare final delivered and returned scans by randomized arm, language, reason, hub and brand. Ask finance for actual provider cost and operator time. Report a week-one operational readout before the return window matures.

@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { createOpenAI } from "@ai-sdk/openai";
 import type { Language, Policy, Reason } from "../shared/types.ts";
 
 const intent = z.enum(["schedule", "address", "payment", "return", "human", "unclear"]);
 const step = z.enum(["ask_day", "ask_address", "ask_payment", "ask_return", "handoff", "redirect"]);
 type Step = z.infer<typeof step>;
 type RoutingContext = { reason: Reason; language: Language; actions: Policy["actions"] };
-type Model = { key?: string; model: string };
+export const freeModel = "openrouter/free";
+type Config = { key?: string; classifier?: string; planner?: string };
 export type Route = (
   text: string,
   context: RoutingContext,
@@ -46,9 +46,8 @@ const response = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
 });
 
-// Separate gateways and budgets. Back away on 429; provider failure is never a
-// conversational failure and never triggers a duplicate write or an AI retry.
-function gateway(provider: "openrouter" | "agentrouter", config: Model, http: typeof fetch, timeout: number) {
+// Both tasks share one OpenRouter key, quota and cooldown.
+function gateway(key: string, http: typeof fetch) {
   let inFlight = 0;
   let pausedUntil = 0;
   const starts: number[] = [];
@@ -63,13 +62,8 @@ function gateway(provider: "openrouter" | "agentrouter", config: Model, http: ty
     }
     return res;
   };
-  const planner =
-    provider === "agentrouter" && config.key
-      ? createOpenAI({ baseURL: "https://agentrouter.org/v1", apiKey: config.key, fetch: request }).responses(
-          config.model,
-        )
-      : undefined;
   return async <T extends string>(
+    model: string,
     input: object,
     instructions: string,
     field: string,
@@ -78,68 +72,54 @@ function gateway(provider: "openrouter" | "agentrouter", config: Model, http: ty
   ): Promise<T | undefined> => {
     const now = Date.now();
     while (starts.length && starts[0] <= now - 60_000) starts.shift();
-    if (!config.key || inFlight >= 4 || starts.length >= 30 || now < pausedUntil) return;
+    if (inFlight >= 4 || starts.length >= 20 || now < pausedUntil) return;
     starts.push(now);
     inFlight++;
     try {
       const system = `${instructions} Return only JSON with key "${field}" and one value from ${values.join(", ")}.`;
-      const signal = AbortSignal.timeout(timeout);
-      let content: string;
-      if (planner) {
-        const result = await planner.doGenerate({
-          prompt: [
-            { role: "system", content: system },
-            { role: "user", content: [{ type: "text", text: JSON.stringify(input) }] },
+      const free = model === freeModel || model.endsWith(":free");
+      const signal = AbortSignal.timeout(field === "step" ? 5000 : 2000);
+      const res = await request("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "system",
+              content: system,
+            },
+            { role: "user", content: JSON.stringify(input) },
           ],
-          maxOutputTokens: 256,
           temperature: 0,
-          abortSignal: signal,
-          providerOptions: { openai: { store: false } },
-        });
-        const output = result.content.filter((part) => part.type === "text");
-        if (output.length !== 1 || result.finishReason.unified !== "stop") return;
-        content = output[0].text;
-      } else {
-        const res = await request("https://openrouter.ai/api/v1/chat/completions", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${config.key}`, "Content-Type": "application/json" },
-          body: JSON.stringify({
-            model: config.model,
-            messages: [
-              {
-                role: "system",
-                content: system,
-              },
-              { role: "user", content: JSON.stringify(input) },
-            ],
-            temperature: 0,
-            max_tokens: 64,
-            stream: false,
-            provider: { require_parameters: true, data_collection: "deny" },
-            response_format: {
-              type: "json_schema",
-              json_schema: {
-                name: "delivery_intent",
-                strict: true,
-                schema: {
-                  type: "object",
-                  properties: { [field]: { type: "string", enum: values } },
-                  required: [field],
-                  additionalProperties: false,
+          max_tokens: free ? 256 : 64,
+          stream: false,
+          provider: { require_parameters: !free, data_collection: "deny" },
+          // Free providers vary in schema support. Validate all output locally.
+          response_format: free
+            ? undefined
+            : {
+                type: "json_schema",
+                json_schema: {
+                  name: `delivery_${field}`,
+                  strict: true,
+                  schema: {
+                    type: "object",
+                    properties: { [field]: { type: "string", enum: values } },
+                    required: [field],
+                    additionalProperties: false,
+                  },
                 },
               },
-            },
-          }),
-          signal,
-        });
-        if (!res.ok) {
-          await res.body?.cancel();
-          return;
-        }
-        const envelope = response.parse(await res.json());
-        content = envelope.choices[0].message.content;
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        await res.body?.cancel();
+        return;
       }
-      content = content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+      const envelope = response.parse(await res.json());
+      const content = envelope.choices[0].message.content.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
       return z
         .object({ [field]: schema })
         .strict()
@@ -153,27 +133,32 @@ function gateway(provider: "openrouter" | "agentrouter", config: Model, http: ty
   };
 }
 
-export function modelRouter(config: { classifier: Model; planner: Model }, http = fetch): Route | undefined {
-  if (!config.classifier.key && !config.planner.key) return;
-  const classify = gateway("openrouter", config.classifier, http, 2000);
-  const plan = gateway("agentrouter", config.planner, http, 3200);
+export function modelRouter({ key, classifier, planner = freeModel }: Config, http = fetch): Route | undefined {
+  if (!key) return;
+  const ask = gateway(key, http);
   return async (text, { reason, language, actions }) => {
     const signals = Object.entries(cues)
       .filter(([, pattern]) => pattern.test(text))
       .map(([label]) => label);
     if (!signals.length) return;
     const safe = { signals, reason, language };
-    const label = await classify(
-      safe,
-      "Classify the customer's likely delivery intent from these privacy-safe indicators. Use unclear if there is insufficient evidence.",
-      "intent",
-      intent.options,
-      intent,
-    );
+    // The default model interprets the cues and chooses the reply in one request.
+    const label =
+      classifier && classifier !== planner
+        ? await ask(
+            classifier,
+            safe,
+            "Classify the customer's likely delivery intent from these privacy-safe indicators. Use unclear if there is insufficient evidence.",
+            "intent",
+            intent.options,
+            intent,
+          )
+        : undefined;
     const allowed = step.options.filter(
       (option) => !stepAction[option] || actions.includes(stepAction[option]),
     );
-    const next = await plan(
+    const next = await ask(
+      planner,
       { ...safe, intent: label ?? "unknown", allowed },
       "Choose the next clarification for a failed delivery. ask_day asks for a new delivery day; ask_address asks for corrected details; ask_payment asks if the customer wants a prepaid link; ask_return asks whether to return; handoff escalates to a person; redirect returns to the original delivery topic. You cannot confirm a change or send a refund, promise, or payment link. If signals conflict or the customer seems unsure, prefer handoff or redirect. Choose only from allowed.",
       "step",

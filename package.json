@@ -17,7 +17,6 @@
     "format": "prettier --write server src shared scripts tests"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.145",
     "@fontsource-variable/inter": "^5.2.8",
     "compression": "^1.8.2",
     "express": "^5.1.0",

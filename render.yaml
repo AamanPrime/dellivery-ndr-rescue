@@ -23,11 +23,11 @@ services:
         generateValue: true
       - key: OPS_TOKEN
         generateValue: true
-      # Add optional TMS_API_KEY and AI gateway credentials under Environment.
+      # Add optional TMS_API_KEY and OPENROUTER_API_KEY under Environment.
       - key: OPENROUTER_CLASSIFIER_MODEL
-        value: google/gemini-2.5-flash-lite
-      - key: AGENTROUTER_LLM_MODEL
-        value: deepseek-v4.1-flash
+        value: openrouter/free
+      - key: OPENROUTER_LLM_MODEL
+        value: openrouter/free
       # Add the optional WhatsApp secrets and recipient list together in Environment.
       - key: WHATSAPP_GRAPH_VERSION
         value: v25.0

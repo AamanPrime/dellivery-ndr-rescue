@@ -44,9 +44,8 @@ const configSchema = z.object({
   HANDOFF_MINUTES: z.coerce.number().positive().default(90),
   COST_PER_MESSAGE_INR: z.coerce.number().nonnegative().default(0.35),
   OPENROUTER_API_KEY: z.string().trim().optional(),
-  OPENROUTER_CLASSIFIER_MODEL: z.string().min(1).default("google/gemini-2.5-flash-lite"),
-  AGENTROUTER_API_KEY: z.string().trim().optional(),
-  AGENTROUTER_LLM_MODEL: z.string().min(1).default("deepseek-v4.1-flash"),
+  OPENROUTER_CLASSIFIER_MODEL: z.string().trim().min(1).optional(),
+  OPENROUTER_LLM_MODEL: z.string().trim().min(1).optional(),
 });
 const messages = (c: Thread, from = 0) =>
   c.messages
@@ -79,8 +78,9 @@ export async function createApp(
   const client = (key: string) => new Tms(key, options.http);
   const route = modelRouter(
     {
-      classifier: { key: config.OPENROUTER_API_KEY, model: config.OPENROUTER_CLASSIFIER_MODEL },
-      planner: { key: config.AGENTROUTER_API_KEY, model: config.AGENTROUTER_LLM_MODEL },
+      key: config.OPENROUTER_API_KEY,
+      classifier: config.OPENROUTER_CLASSIFIER_MODEL,
+      planner: config.OPENROUTER_LLM_MODEL,
     },
     options.modelHttp,
   );

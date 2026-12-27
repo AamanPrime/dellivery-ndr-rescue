@@ -455,7 +455,7 @@ export async function customer(c: Thread, input: string, ctx: Context) {
       record(
         c,
         repliedAt,
-        routed.usedPlanner ? "AgentRouter selected a clarification" : "OpenRouter classified the request",
+        routed.usedPlanner ? "OpenRouter selected a clarification" : "OpenRouter classified the request",
       );
       switch (routed.step) {
         case "ask_day":
