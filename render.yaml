@@ -4,21 +4,18 @@ services:
     name: dellivery-ndr-rescue
     runtime: docker
     region: singapore
-    plan: 0.5c-512mb
+    plan: free
     dockerfilePath: ./Dockerfile
     numInstances: 1
     autoDeployTrigger: "off"
     healthCheckPath: /api/health
-    disk:
-      name: rescue-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: HOST
         value: "0.0.0.0"
       - key: PORT
         value: "10000"
       - key: DATA_DIR
+        # Writable in the Docker image; Render Free resets this directory.
         value: /data
       - key: ENABLE_EVAL
         value: "true"
@@ -26,14 +23,9 @@ services:
         generateValue: true
       - key: OPS_TOKEN
         generateValue: true
-      - key: TMS_API_KEY
-        sync: false
-      - key: OPENROUTER_API_KEY
-        sync: false
+      # Add optional TMS_API_KEY and AI gateway credentials under Environment.
       - key: OPENROUTER_CLASSIFIER_MODEL
         value: google/gemini-2.5-flash-lite
-      - key: AGENTROUTER_API_KEY
-        sync: false
       - key: AGENTROUTER_LLM_MODEL
         value: deepseek-v4-flash
       # Add the optional WhatsApp secrets and recipient list together in Environment.

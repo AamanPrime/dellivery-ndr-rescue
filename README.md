@@ -114,7 +114,11 @@ flowchart LR
 
 ## Deployment
 
-**Render:** Use the deploy button above. The Blueprint provisions a paid single Docker instance in Singapore, an attached 1 GB disk at `/data`, the health check and generated storage/access keys. Supply a fresh sandbox `TMS_API_KEY` and both AI gateway keys in the Render dashboard. No keys belong in Git or chat. The evaluator routes are enabled for judging through the Blueprint; to disable them for a customer rollout, set `ENABLE_EVAL` to `false` in the Blueprint before syncing it again. After deployment, verify health and run `APP_URL=https://<your-service>.onrender.com npm run sandbox` to check the exact evaluation hooks. Read the dashboard-generated `OPS_TOKEN` in Render to open the private queue.
+**Render Free:** Use the deploy button above to provision one free Docker web service in Singapore. The web demo and evaluator endpoints are available without putting any provider keys in Render. The evaluator still supplies its own sandbox key per conversation. Verify `/api/health` on the deployed URL, or run `APP_URL=https://<your-service>.onrender.com npm run sandbox` to check the evaluator against the live sandbox.
+
+- **Optional integrations:** Add a fresh sandbox `TMS_API_KEY` under **Environment** for the private feed and use the generated `OPS_TOKEN` to open the private workspace. Set `OPENROUTER_API_KEY`, `AGENTROUTER_API_KEY` and the [WhatsApp settings](#whatsapp-cloud-api) only if using those integrations. Set `ENABLE_EVAL` to `false` in the Blueprint if you don't need the evaluator.
+- **Free-tier limits:** [Render spins down](https://render.com/docs/free#free-web-services) after 15 minutes without inbound traffic, and a cold start can take about a minute. There is no persistent disk. SQLite chats, queued work, opt-outs and WhatsApp test bindings reset on spin-down, restart or redeploy. Confirmed writes in the external TMS remain. Use Free for demos and sandbox tests; use an always-on deployment with persistent storage for real outreach.
+- **Existing paid service:** If you already attached a persistent disk, back up its data before downgrading. Render Free requires a service without an attached disk.
 
 **Docker on your own host:**
 
